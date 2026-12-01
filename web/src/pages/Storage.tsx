@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronRight, Folder, File, ScanSearch, RefreshCw, Sparkles } from 'lucide-react';
+import { ChevronRight, Folder, File, ScanSearch, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
 import { api, type DuListing, type InPanBadGame, type PanplayLibraryStatus, type RecentPlan, type ReviewStatus } from '../lib/api';
 import { PlanSummary, RemoveDialog } from './Games';
 import { useAccount, useOverview, useSources, useStartJob } from '../lib/hooks';
@@ -193,7 +193,7 @@ function PanplayLibraryPanel() {
   );
 }
 
-const PLAN_FORMAT: Record<string, string> = { folder: '文件夹', zstd: 'ZSTD', exfat: 'exFAT', unknown: '未标注' };
+const PLAN_FORMAT: Record<string, string> = { folder: '文件夹', pkg: 'fPKG', zstd: 'ZSTD', exfat: 'exFAT', unknown: '未标注' };
 
 // 最近分析出来的编排：点开看内容，点名字到游戏库打开那个游戏
 function RecentPlans({ running, done }: { running: boolean; done: number }) {
@@ -210,7 +210,7 @@ function RecentPlans({ running, done }: { running: boolean; done: number }) {
         {list.map(p => {
           const plan = p.plan;
           const brief = plan
-            ? [`主游戏 ${plan.layers[0]?.files.length || 0} 卷`, plan.layers.length > 1 && `补丁 ${plan.layers.length - 1} 组`,
+            ? [plan.kind === 'pkg' && 'fPKG', `主游戏 ${plan.layers[0]?.files.length || 0} ${plan.kind === 'pkg' ? '个文件' : '卷'}`, plan.layers.length > 1 && `补丁 ${plan.layers.length - 1} 组`,
                plan.copies.length > 0 && `放 ${plan.copies.length} 个文件`, plan.notes.length > 0 && `提醒 ${plan.notes.length} 条`].filter(Boolean).join(' · ')
             : `失败：${p.error || '原因不明'}`;
           return (

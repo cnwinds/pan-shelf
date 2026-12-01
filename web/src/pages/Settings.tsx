@@ -368,10 +368,10 @@ function TransferForm({ d, def, set }: { d: Draft; def: Draft; set: Setter }) {
           <Toggle checked={t.follow_crawl} onChange={v => s({ follow_crawl: v })} label="采集进行时，转存边等边存" hint="转存任务不会因为暂时没链接就结束，而是等采集产出新链接后继续，直到采集完成。只在开启自动转存时生效。" />
         </div>
       </Card>
-      <Card title="收录哪个版本" desc="站点常在一个帖子里给出同一游戏的多个版本，每个链接上方的「备注」写着格式和版本号。采集时据此挑选，PKG / FPKG 格式的链接一律不收录。">
+      <Card title="收录哪个版本" desc="站点常在一个帖子里给出同一游戏的多个版本，每个链接上方的「备注」写着格式和版本号（文件夹、fPKG、ZSTD、exFAT），采集时据此挑选。">
         <div className="sm:col-span-2 space-y-4">
-          <Toggle checked={t.pick_one} onChange={v => s({ pick_one: v })} label="每个游戏只收录一个版本"
-            hint="优先 exFAT，其次文件夹格式，再次未标注格式的；同格式取版本号最高的。其余链接标为「已跳过」，单独补丁 / DLC 链接也会跳过。需要时可在游戏库里对某条链接手动转存。" />
+          <Toggle checked={t.pick_one} onChange={v => s({ pick_one: v })} label="每种格式只收录一个版本"
+            hint="文件夹、fPKG、ZSTD、exFAT、未标注每种格式各取版本号最高的一个，其余链接标为「已跳过」，单独补丁 / DLC 链接也会跳过。需要时可在游戏库里对某条链接手动转存。" />
         </div>
       </Card>
       <Card title="空间保底" desc="网盘剩余空间低于保底线时，转存会自动暂停并通知你。清理空间或调低保底线后，在任务页点「继续」。">

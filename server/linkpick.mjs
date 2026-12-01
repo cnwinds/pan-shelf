@@ -1,13 +1,14 @@
 // 一个帖子常给出同一游戏的多个版本（exFAT / 文件夹 / ZSTD / fpkg，新旧版本号）。每种格式各收一个：
-//   文件夹、ZSTD、exFAT、未标注各取版本号最高的，同版本按页面顺序；PKG/FPKG 一律不收（盘游装不了）
-// 转存时每种格式放进游戏编号目录下的格式子目录（@folder / @zstd / @exfat / @other），盘游据此让你选装哪种格式
+//   文件夹、fPKG、ZSTD、exFAT、未标注各取版本号最高的，同版本按页面顺序
+// 转存时每种格式放进游戏编号目录下的格式子目录（@folder / @pkg / @zstd / @exfat / @other），盘游据此让你选装哪种格式
 import { all, one, exec, tx } from './db.mjs';
 import { getSettings } from './settings.mjs';
 
-export const FORMAT_LABEL = { folder: '文件夹', zstd: 'ZSTD', exfat: 'exFAT', pkg: 'PKG', unknown: '未标注' };
-export const FORMATS = ['folder', 'zstd', 'exfat', 'unknown'];
+export const FORMAT_LABEL = { folder: '文件夹', zstd: 'ZSTD', exfat: 'exFAT', pkg: 'fPKG', unknown: '未标注' };
+// 也是同一游戏几种格式的默认先后：盘游默认装排在前面的那种
+export const FORMATS = ['folder', 'pkg', 'zstd', 'exfat', 'unknown'];
 // 网盘里的格式子目录名，和盘游约定好，不能随意改
-export const FORMAT_DIR = { folder: '@folder', zstd: '@zstd', exfat: '@exfat', unknown: '@other' };
+export const FORMAT_DIR = { folder: '@folder', pkg: '@pkg', zstd: '@zstd', exfat: '@exfat', unknown: '@other' };
 export const formatOfDir = (name) => Object.keys(FORMAT_DIR).find(f => FORMAT_DIR[f] === String(name).toLowerCase()) || null;
 export const isFormatDir = (name) => formatOfDir(name) !== null;
 const EXTRA_RE = /补丁|dlc|金手指|存档|修改器|升级档|更新档|追加内容/i;
@@ -38,12 +39,10 @@ export const describe = (x) => FORMAT_LABEL[x.format] + (x.version ? ' ' + x.ver
 // 返回与输入同序的数组：{ ...link, format, version, chosen, reason }
 export function pickLinks(links) {
   const items = links.map((l, i) => ({ ...l, ...classify(l.remark), i }));
-  if (!getSettings().transfer.pick_one) {
-    return items.map(x => ({ ...x, chosen: x.format !== 'pkg', reason: x.format === 'pkg' ? 'PKG 格式，不收录' : null }));
-  }
+  if (!getSettings().transfer.pick_one) return items.map(x => ({ ...x, chosen: true, reason: null }));
   const best = new Map();
   for (const x of items) {
-    if (x.format === 'pkg' || x.extra) continue;
+    if (x.extra) continue;
     const cur = best.get(x.format);
     if (!cur || cmpVer(x.version, cur.version) > 0) best.set(x.format, x);
   }
@@ -51,10 +50,32 @@ export function pickLinks(links) {
     ...x,
     chosen: best.get(x.format) === x,
     reason: best.get(x.format) === x ? null
-      : x.format === 'pkg' ? 'PKG 格式，不收录'
-        : x.extra ? '补丁 / DLC，不收录'
-          : `同帖已选用 ${describe(best.get(x.format))}`,
+      : x.extra ? '补丁 / DLC，不收录'
+        : `同帖已选用 ${describe(best.get(x.format))}`,
   }));
+}
+
+// 以前 PKG 一律不收；盘游能直接调主机的安装接口装 fPKG 之后按新规则重挑一遍：
+// 该收的从自动跳过里捞回来改成「可入盘」，同帖有更高版本的改记新的跳过原因
+export function admitPkgFormat() {
+  const KEY = '_pkg_format_v1';
+  const OLD_NOTE = '自动跳过：PKG 格式，不收录';
+  if (one('SELECT value FROM settings WHERE key = ?', KEY)) return 0;
+  let restored = 0;
+  tx(() => {
+    const posts = all(`SELECT DISTINCT source_id, post_id FROM links WHERE status = 'skipped' AND last_error = ?`, OLD_NOTE);
+    for (const p of posts) {
+      const links = all('SELECT surl, remark, status, last_error FROM links WHERE source_id = ? AND post_id = ? ORDER BY rowid', p.source_id, p.post_id)
+        .map(l => ({ ...l, remark: l.remark ?? '' }));
+      for (const l of pickLinks(links)) {
+        if (l.status !== 'skipped' || l.last_error !== OLD_NOTE) continue;
+        if (l.chosen) restored += exec(`UPDATE links SET status = 'available', last_error = NULL WHERE surl = ?`, l.surl).changes;
+        else exec('UPDATE links SET last_error = ? WHERE surl = ?', '自动跳过：' + l.reason, l.surl);
+      }
+    }
+    exec('INSERT INTO settings (key, value) VALUES (?, ?)', KEY, JSON.stringify({ at: new Date().toISOString(), restored }));
+  });
+  return restored;
 }
 
 // 旧版每帖只收一个版本：升级后按每种格式各收一个重新挑一遍，被自动跳过、现在该收的改回「可入盘」

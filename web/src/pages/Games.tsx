@@ -72,10 +72,10 @@ const FORMAT_LABELS: Record<string, { label: string; cls: string }> = {
   exfat: { label: 'exFAT', cls: 'bg-ok-soft text-ok' },
   ffpkg: { label: 'ffpkg', cls: 'bg-line-2 text-ink-2' },
   ffpfs: { label: 'ffpfs', cls: 'bg-line-2 text-ink-2' },
-  pkg: { label: 'PKG', cls: 'bg-bad-soft text-bad' },
+  pkg: { label: 'fPKG', cls: 'bg-line-2 text-[#7aa8ff]' },
   unknown: { label: '未标注', cls: 'bg-line-2 text-muted' },
 };
-const FORMAT_ORDER: GameFormat[] = ['folder', 'zstd', 'exfat', 'unknown'];
+const FORMAT_ORDER: GameFormat[] = ['folder', 'pkg', 'zstd', 'exfat', 'unknown'];
 const FORMAT_STATE_LABELS: Record<FormatState['state'], { label: string; cls: string }> = {
   in_pan: { label: '已在网盘', cls: 'bg-ok-soft text-ok' },
   queued: { label: '排队转存', cls: 'bg-line-2 text-[#7aa8ff]' },
@@ -673,7 +673,7 @@ function AddFormatsDialog({ count, formats, busy, onClose, onConfirm }: {
     >
       <div className="space-y-3 text-[13px]">
         <p className="text-muted">
-          这些游戏有不止一种格式。每种格式转存到游戏编号目录下各自的子目录（@folder、@zstd、@exfat、@other），盘游安装时可以选装哪种。只要其中一部分格式的，取消勾选其他的。
+          这些游戏有不止一种格式。每种格式转存到游戏编号目录下各自的子目录（@folder、@pkg、@zstd、@exfat、@other），盘游安装时可以选装哪种。只要其中一部分格式的，取消勾选其他的。
         </p>
         <div className="flex flex-wrap gap-2">
           {formats.map(f => (
@@ -690,7 +690,8 @@ function AddFormatsDialog({ count, formats, busy, onClose, onConfirm }: {
 
 // 装法一句话：主游戏 + 各补丁的名字，再加要放几个文件
 const planBrief = (plan: InstallPlan) =>
-  [plan.layers.map((l, i) => (i === 0 ? '主游戏' : l.name || `补丁 ${i}`)).join(' + '), plan.copies.length > 0 && `放 ${plan.copies.length} 个文件`,
+  [plan.kind === 'pkg' && '主机安装 PKG',
+    plan.layers.map((l, i) => (i === 0 ? '主游戏' : l.name || `补丁 ${i}`)).join(' + '), plan.copies.length > 0 && `放 ${plan.copies.length} 个文件`,
     !!plan.packages?.length && `主机上装 ${plan.packages.length} 个包`]
     .filter(Boolean).join(' · ');
 
@@ -1786,13 +1787,16 @@ function PlanFiles({ lp }: { lp: LinkPlan }) {
   };
   const firmware = (f?: { min?: number; max?: number }) =>
     !f ? '' : f.min && f.max ? (f.min === f.max ? `${f.min}.xx` : `${f.min}.xx–${f.max}.xx`) : f.max ? `${f.max}.xx 及以下` : `${f.min}.xx 及以上`;
+  const pkgRole: Record<string, string> = { patch: '补丁', dlc: 'DLC', backport: '放进 backports' };
   return (
     <div className="space-y-1 text-[11px] leading-relaxed">
       {p.layers.map((l, i) => (
         <div key={i} className="flex gap-2">
           <span className="shrink-0 text-muted">
             {i === 0 ? '主游戏' : l.name || `补丁 ${i}`}
+            {p.kind === 'pkg' && i > 0 && pkgRole[l.role] && <span className="ml-1">（{pkgRole[l.role]}）</span>}
             {l.firmware && <span className="ml-1 text-warn">（仅 {firmware(l.firmware)} 固件装）</span>}
+            {l.console && <span className="ml-1 text-warn">（仅 {l.console === 'pro' ? 'PS5 Pro' : '普通版 PS5'} 装）</span>}
           </span>
           <span className="min-w-0 break-all font-mono text-ink-2">{files(l.files)}</span>
         </div>

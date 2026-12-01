@@ -1,5 +1,6 @@
 // 安装编排（盘游 docs/adr/0012）：把分享里的文件、说明文件、帖子备注交给大模型，排出主游戏、补丁的叠放顺序、
 // 要放进游戏目录的单独文件和要提醒用户的步骤，核对后存进 link_plans，发布资源库时带上。
+// fPKG 资源（盘游 docs/adr/0014）另用一套提示词，排出本体、补丁、DLC 的安装顺序和要放进 backports 目录的文件，编排带 kind: "pkg"。
 import crypto from 'node:crypto';
 import { all, one, exec } from './db.mjs';
 import * as bd from './baidu.mjs';
@@ -13,6 +14,7 @@ import { nowIso, sleep } from './util.mjs';
 const TEMP_ROOT = '/盘游/临时';
 const TEXT_RE = /\.(txt|md|nfo|url|ini|json|html?|cfg)$/i;
 const ARCHIVE_RE = /\.(rar|zip|7z)$|\.(7z|zip)\.\d{3}$|\.z\d{2}$|\.r\d{2}$/i;
+const PKG_RE = /\.pkg$/i;
 // 发布组跟分卷放在一起的 nfo、sfv、截图，模型常连同分卷一起列进组里
 const COMPANION_RE = /\.(txt|md|nfo|diz|sfv|md5|sha1|url|html?|jpe?g|png|gif|webp)$/i;
 const MAX_TEXT_BYTES = 256 * 1024;
@@ -101,10 +103,28 @@ const SYSTEM = `你在帮一个 PS5 游戏安装器整理网盘分享里的游�
   不要写：已经由 main / patches / copies / packages 处理了的事（比如"使用配套的 backport 补丁""安装 DLC 目录下的 PKG 激活"）；资源本身的描述（有几种格式、版本号、大小、固件要求、几个 backport 按固件选哪个）；网站宣传、广告。
 - 拿不准的不要编；序号只能用列表里有的。`;
 
-function userPrompt(link, files, texts, remarks, feedback) {
+const SYSTEM_PKG = `你在帮一个 PS5 游戏安装器整理网盘分享里的 fPKG 游戏资源。安装器把 PKG 安装包交给主机的系统安装接口直接安装：没压缩的 .pkg 边下载边装，压缩包（.rar / .partN.rar / .r00 / .zip / .z01 / .7z / .7z.001 等）先整个解压出里面的 .pkg 再装。
+只回一个 JSON 对象，不要别的文字：
+{"main":[序号...],"patches":[{"name":"简短名称","kind":"patch|dlc|backport","files":[序号...],"firmware":{"min":主版本号,"max":主版本号},"console":"standard|pro"}],"packages":[序号...],"notes":["一句话"],"reason":"一句话说明你的判断"}
+规则：
+- 每一组（main 和 patches 里的每一项）要么是一个或几个 .pkg，要么是一个压缩包的全部分卷，两种不能混在一组。同目录里的 nfo、sfv、说明文件、截图不要放。
+- main：游戏本体的 PKG（拆成几个文件、要一起装的都放进来），或者装着本体 PKG 的那组压缩包。只能有一组。
+- patches：按安装顺序（先装的在前）列出本体之后要装的，每组写 kind：
+  - "patch"：游戏更新、补丁的 PKG，以及 PKG 形式的降级补丁（名字里常有 patch、update、v1.05、降级），或者装着它们的压缩包。
+  - "dlc"：DLC、追加内容的 PKG，或者装着它们的压缩包。
+  - "backport"：不是 PKG、要放进主机 /data/homebrew/backports/<游戏编号>/ 目录的文件（说明里写着放进 backports 文件夹，或者是给低固件主机用的 eboot.bin、sprx、fakelib 之类），安装器会把它们解压、放好。可以是一组压缩包，也可以是几个单独文件。
+  跟这款游戏无关的（广告、别的游戏）不要放。没有就给空数组。
+- firmware：只适用于某些主机固件的（降级补丁、backport，名字或说明里写着 FW 4xx、9.xx、for 4.03-4.51、7.xx 及以下之类）写上适用的主机固件主版本号范围，min、max 是整数，比如 9.xx 写 {"min":9,"max":9}，4.xx-5.xx 写 {"min":4,"max":5}，7.xx 及以下写 {"max":7}。安装器按主机固件只装适用的，所以几个按固件选一个的都照常列进 patches、各写各的 firmware。看不出适用哪些固件的、正式补丁、DLC 不写。
+- console：分普通版和 Pro 版主机的（名字或说明里写着 Pro、PS5 Pro、普通版、标准版），普通版写 "standard"，Pro 版写 "pro"，安装器按主机型号只装对应的；不分的不写。
+- packages：激活完整版、解锁 DLC 用的授权小包（一般几 MB，名字或说明里写着激活、解锁、Crack、Unlock），安装器最后装。几百 MB 以上的 DLC、补丁 PKG 放进 patches，不要放这里。没有就给空数组。
+- notes：只写用户必须在主机上亲手做、安装器做不了的步骤，比如必须加载某个插件或版本。每条一句简短中文，没有就给空数组。
+  不要写：已经由 main / patches / packages 处理了的事（比如"先装本体再装补丁""把 backport 放进 backports 目录"）；资源本身的描述（版本号、大小、固件要求、按固件和机型选哪个）；网站宣传、广告。
+- 拿不准的不要编；序号只能用列表里有的，同一个序号只能用一次。`;
+
+function userPrompt(link, files, texts, remarks, feedback, pkg) {
   const size = (n) => (n >= 1 << 30 ? (n / (1 << 30)).toFixed(1) + ' GB' : n >= 1 << 20 ? (n / (1 << 20)).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
   const lines = [
-    `游戏：${link.name}（${link.title_id}），这条链接的格式：${link.format}`,
+    `游戏：${link.name}（${link.title_id}），这条链接的格式：${link.format}${pkg && link.format !== 'pkg' ? '（分享里是 PKG 安装包，按 fPKG 资源排）' : ''}`,
     remarks.length ? `帖子里各链接的备注：\n${remarks.map(r => `- ${r}`).join('\n')}` : '',
     `分享里的文件（序号 路径 大小）：\n${files.map((f, i) => `[${i}] ${f.path}  ${size(f.size)}`).join('\n')}`,
     ...texts.map(t => `说明文件 ${t.path} 的内容：\n${t.text}`),
@@ -177,8 +197,18 @@ function firmwareRange(value, name) {
   return out;
 }
 
-// 核对模型的回答，转成资源库里的 plan。不合格时抛错，错误信息会交给模型重来
-export function toPlan(answer, files) {
+// 分普通版、Pro 版主机的层（fPKG 编排）。没写时为 null
+function consoleModel(value, name) {
+  if (value == null || value === '') return null;
+  const v = String(value).toLowerCase();
+  if (v !== 'standard' && v !== 'pro') throw new Error(`「${name}」的 console 只能是 "standard" 或 "pro"`);
+  return v;
+}
+
+const PKG_KINDS = ['patch', 'dlc', 'backport'];
+
+// 核对模型的回答，转成资源库里的 plan。不合格时抛错，错误信息会交给模型重来。pkg 是按 fPKG 资源排的回答
+export function toPlan(answer, files, { pkg = false } = {}) {
   const used = new Set();
   const pick = (idx, what) => {
     if (!Number.isInteger(idx) || idx < 0 || idx >= files.length) throw new Error(`${what}里的序号 ${idx} 不在列表里`);
@@ -194,6 +224,48 @@ export function toPlan(answer, files) {
     if (bad) throw new Error(`${what}里的 ${bad.path} 不是压缩包`);
     return out.sort((a, b) => naturalCompare(a.path, b.path)).map(f => ({ path: f.path, size: f.size, md5: f.md5 || '' }));
   };
+  const packages = () => (Array.isArray(answer?.packages) ? answer.packages : []).map(i => {
+    const f = pick(i, '要安装的包');
+    if (!PKG_RE.test(f.path)) throw new Error(`${f.path} 不是 PKG，不能放进 packages`);
+    if (f.size > MAX_PACKAGE_BYTES) throw new Error(`${f.path} 有 ${Math.round(f.size / (1 << 20))} MB，不是激活、解锁用的小包，不能放进 packages`);
+    return { path: f.path, size: f.size, md5: f.md5 || '' };
+  });
+  const notes = () => (Array.isArray(answer?.notes) ? answer.notes : []).map(n => String(n).trim().slice(0, 200)).filter(Boolean).slice(0, 8);
+  const size = files.reduce((n, f) => n + (f.size || 0), 0);
+  const reason = String(answer?.reason || '').slice(0, 300);
+  if (pkg) {
+    // 一组是若干 .pkg，或者一个压缩包的全部分卷；backport 也可以是几个单独文件，但不能是 PKG
+    const pkgGroup = (list, what, loose) => {
+      if (!Array.isArray(list) || !list.length) throw new Error(`${what}是空的`);
+      let out = list.map(i => pick(i, what));
+      if (out.some(f => ARCHIVE_RE.test(f.path))) {
+        out = out.filter(f => ARCHIVE_RE.test(f.path) || !COMPANION_RE.test(f.path));
+        const bad = out.find(f => !ARCHIVE_RE.test(f.path));
+        if (bad) throw new Error(`${what}里的 ${bad.path} 不是压缩包，PKG 和压缩包不能放在同一组`);
+      } else if (loose) {
+        const bad = out.find(f => PKG_RE.test(f.path));
+        if (bad) throw new Error(`${what}里的 ${bad.path} 是 PKG，要安装的 PKG 放进 kind 为 patch 或 dlc 的组`);
+      } else {
+        out = out.filter(f => PKG_RE.test(f.path) || !COMPANION_RE.test(f.path));
+        const bad = out.find(f => !PKG_RE.test(f.path));
+        if (bad) throw new Error(`${what}里的 ${bad.path} 既不是 PKG 也不是压缩包`);
+      }
+      return out.sort((a, b) => naturalCompare(a.path, b.path)).map(f => ({ path: f.path, size: f.size, md5: f.md5 || '' }));
+    };
+    const layers = [{ role: 'main', name: '主游戏', files: pkgGroup(answer?.main, '主游戏', false) }];
+    for (const [n, p] of (Array.isArray(answer?.patches) ? answer.patches : []).entries()) {
+      const name = String(p?.name || `补丁 ${n + 1}`).slice(0, 60);
+      const role = p?.kind == null || p.kind === '' ? 'patch' : String(p.kind).toLowerCase();
+      if (!PKG_KINDS.includes(role)) throw new Error(`「${name}」的 kind 只能是 patch、dlc、backport`);
+      const layer = { role, name, files: pkgGroup(p?.files, `「${p?.name || n + 1}」`, role === 'backport') };
+      const firmware = firmwareRange(p?.firmware, name);
+      if (firmware) layer.firmware = firmware;
+      const model = consoleModel(p?.console, name);
+      if (model) layer.console = model;
+      layers.push(layer);
+    }
+    return { kind: 'pkg', layers, copies: [], packages: packages(), notes: notes(), size, reason };
+  }
   const layers = [{ role: 'main', name: '主游戏', files: group(answer?.main, '主游戏') }];
   for (const [n, p] of (Array.isArray(answer?.patches) ? answer.patches : []).entries()) {
     const name = String(p?.name || `补丁 ${n + 1}`).slice(0, 60);
@@ -208,14 +280,15 @@ export function toPlan(answer, files) {
     if (!to) throw new Error(`${f.path} 要放的位置「${c?.to}」不是游戏目录里的相对路径`);
     return { from: { path: f.path, size: f.size, md5: f.md5 || '' }, to };
   });
-  const packages = (Array.isArray(answer?.packages) ? answer.packages : []).map(i => {
-    const f = pick(i, '要安装的包');
-    if (!/\.pkg$/i.test(f.path)) throw new Error(`${f.path} 不是 PKG，不能放进 packages`);
-    if (f.size > MAX_PACKAGE_BYTES) throw new Error(`${f.path} 有 ${Math.round(f.size / (1 << 20))} MB，不是激活、解锁用的小包，不能放进 packages`);
-    return { path: f.path, size: f.size, md5: f.md5 || '' };
-  });
-  const notes = (Array.isArray(answer?.notes) ? answer.notes : []).map(n => String(n).trim().slice(0, 200)).filter(Boolean).slice(0, 8);
-  return { layers, copies, packages, notes, size: files.reduce((n, f) => n + (f.size || 0), 0), reason: String(answer?.reason || '').slice(0, 300) };
+  return { layers, copies, packages: packages(), notes: notes(), size, reason };
+}
+
+// 按 fPKG 资源排：链接标的就是 fPKG；或者分享里没有压缩包、只有整款游戏那么大的 PKG（格式标错了）；
+// 或者盘游照压缩包装时发现里面是 PKG 安装包
+function pkgPlanned(link, files) {
+  if (link.format === 'pkg') return true;
+  if (!files.some(f => ARCHIVE_RE.test(f.path)) && files.some(f => PKG_RE.test(f.path) && f.size > MAX_PACKAGE_BYTES)) return true;
+  return Boolean(one(`SELECT 1 FROM feedback WHERE surl = ? AND detail LIKE '%PKG 安装包%'`, link.surl));
 }
 
 function savePlan(surl, fields) {
@@ -261,21 +334,23 @@ export async function analyzeLink(link, { feedback = [], log = console.log } = {
     recordFailure(link.surl, { share_sig: sig, error: '分享是空的' }, 'final');
     return false;
   }
-  if (!files.some(f => ARCHIVE_RE.test(f.path))) {
-    recordFailure(link.surl, { share_sig: sig, error: '分享里没有压缩包（可能是解压好的游戏文件夹），盘游装不了' }, 'final');
+  const pkg = pkgPlanned(link, files);
+  if (!files.some(f => ARCHIVE_RE.test(f.path) || (pkg && PKG_RE.test(f.path)))) {
+    const error = pkg ? '分享里既没有 PKG 也没有压缩包，盘游装不了' : '分享里没有压缩包（可能是解压好的游戏文件夹），盘游装不了';
+    recordFailure(link.surl, { share_sig: sig, error }, 'final');
     return false;
   }
   const texts = await readTexts(link, files, log);
   const remarks = all('SELECT remark FROM links WHERE source_id = ? AND post_id = ? AND remark IS NOT NULL ORDER BY rowid', link.source_id, link.post_id)
     .map(x => x.remark).filter(Boolean);
   const { model } = getSettings().llm;
-  const messages = [{ role: 'system', content: SYSTEM }, { role: 'user', content: userPrompt(link, files, texts, remarks, feedback) }];
+  const messages = [{ role: 'system', content: pkg ? SYSTEM_PKG : SYSTEM }, { role: 'user', content: userPrompt(link, files, texts, remarks, feedback, pkg) }];
   let plan = null, lastError = '', kind = 'answer';
   for (let attempt = 0; attempt < 2 && !plan; attempt++) {
     try {
       const answer = await chat(messages);
       try {
-        plan = toPlan(answer, files);
+        plan = toPlan(answer, files, { pkg });
       } catch (e) {
         lastError = `大模型的回答不合格：${e.message}`;
         messages.push({ role: 'assistant', content: JSON.stringify(answer) }, { role: 'user', content: `这个回答有问题：${e.message}。请改正后重新给出完整的 JSON。` });
@@ -297,7 +372,8 @@ export async function analyzeLink(link, { feedback = [], log = console.log } = {
   savePlan(link.surl, { rev, status: 'ok', plan: JSON.stringify(published), share_sig: sig, model, error: null });
   exec('UPDATE link_plans SET fail_count = 0, retry_at = NULL WHERE surl = ?', link.surl);
   exec(`UPDATE feedback SET handled_at = ? WHERE surl = ? AND handled_at IS NULL`, nowIso(), link.surl);
-  log(`编排：${link.name} ${link.format} 第 ${rev} 版，主游戏 ${rest.layers[0].files.length} 卷，补丁 ${rest.layers.length - 1} 组，放文件 ${rest.copies.length} 个${rest.packages.length ? `，主机上装 ${rest.packages.length} 个包` : ''}${reason ? `（${reason}）` : ''}`);
+  const extras = rest.kind === 'pkg' ? `补丁、DLC、backport ${rest.layers.length - 1} 组` : `补丁 ${rest.layers.length - 1} 组，放文件 ${rest.copies.length} 个`;
+  log(`编排：${link.name} ${link.format} 第 ${rev} 版，${rest.kind === 'pkg' ? 'fPKG，' : ''}主游戏 ${rest.layers[0].files.length} 个文件，${extras}${rest.packages.length ? `，主机上装 ${rest.packages.length} 个包` : ''}${reason ? `（${reason}）` : ''}`);
   return true;
 }
 
@@ -437,6 +513,15 @@ export function startAnalyzer() {
     for (const r of stale) exec(`UPDATE link_plans SET status = 'queued' WHERE surl = ?`, r.surl);
     exec('INSERT INTO settings (key, value) VALUES (?, ?)', '_repack_backport_firmware_v1', JSON.stringify({ at: nowIso(), queued: stale.length }));
     if (stale.length) console.log(`[analyze] ${stale.length} 份编排有 backport 还没标适用固件，重新分析`);
+  }
+  // 盘游能装 fPKG 之前：分享里只有 PKG 的分析失败了，压缩包里是 PKG 的装失败了。按 fPKG 资源重排一次
+  if (!one('SELECT value FROM settings WHERE key = ?', '_repack_pkg_kind_v1')) {
+    const n = exec(`UPDATE link_plans SET status = 'queued' WHERE (status = 'failed' AND error LIKE '分享里没有压缩包%'
+        AND EXISTS (SELECT 1 FROM share_files f WHERE f.surl = link_plans.surl AND LOWER(f.path) LIKE '%.pkg' AND f.size > ?))
+      OR (status = 'ok' AND plan NOT LIKE '%"kind":"pkg"%' AND EXISTS (SELECT 1 FROM feedback b WHERE b.surl = link_plans.surl AND b.detail LIKE '%PKG 安装包%'))`,
+    MAX_PACKAGE_BYTES).changes;
+    exec('INSERT INTO settings (key, value) VALUES (?, ?)', '_repack_pkg_kind_v1', JSON.stringify({ at: nowIso(), queued: n }));
+    if (n) console.log(`[analyze] ${n} 份编排的资源是 PKG 安装包，按 fPKG 重新分析`);
   }
   setTimeout(runAnalyzer, 90_000);
   setInterval(runAnalyzer, CHECK_EVERY_MS);

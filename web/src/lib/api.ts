@@ -85,8 +85,8 @@ export interface LoginState {
 }
 export type PanState = 'in_pan' | 'queued' | 'available' | 'bad' | 'pending_detail' | 'failed' | 'no_link';
 
-/** 网盘里每种格式放在游戏编号目录下的 @folder / @zstd / @exfat / @other，盘游安装时按它让你选格式 */
-export type GameFormat = 'folder' | 'zstd' | 'exfat' | 'unknown';
+/** 网盘里每种格式放在游戏编号目录下的 @folder / @pkg / @zstd / @exfat / @other，盘游安装时按它让你选格式 */
+export type GameFormat = 'folder' | 'pkg' | 'zstd' | 'exfat' | 'unknown';
 /** 一种格式的状态：in_pan 已在网盘，queued 排队转存，available 可加入，bad 盘游说不能玩，failed 转存失败，none 没有能用的链接 */
 export interface FormatState { format: GameFormat; state: 'in_pan' | 'queued' | 'available' | 'bad' | 'failed' | 'none'; surl: string; version: string | null; firmware: string | null }
 
@@ -118,8 +118,11 @@ export interface ReviewStatus {
 export interface PlanFile { path: string; size: number; md5: string }
 export interface InstallPlan {
   rev: number; model: string; at: number; size: number;
-  /** firmware：只适用于这些主机固件主版本的补丁（backport），盘游按主机固件跳过不适用的 */
-  layers: { role: string; name: string; files: PlanFile[]; firmware?: { min?: number; max?: number } }[];
+  /** pkg：fPKG 资源，盘游调主机的安装接口装各层的 PKG；没有时是解压到游戏目录的资源 */
+  kind?: 'pkg';
+  /** firmware：只适用于这些主机固件主版本的补丁（backport），盘游按主机固件跳过不适用的。
+   *  fPKG 编排里 role 是 main / patch / dlc / backport（放进 backports 目录的文件），console 是只给普通版或 Pro 版主机装的层 */
+  layers: { role: string; name: string; files: PlanFile[]; firmware?: { min?: number; max?: number }; console?: 'standard' | 'pro' }[];
   copies: { from: PlanFile; to: string }[];
   /** 盘游装好游戏后在主机上安装的激活、解锁包；旧编排没有 */
   packages?: PlanFile[];
@@ -187,7 +190,7 @@ export interface Game {
   meta_state?: 'ready' | 'pending' | 'missing';
   pan_state?: PanState;
   pan_size?: number | null;
-  /** 没入盘时按文件夹、ZSTD、exFAT、未标注的顺序取第一种的分享大小，没列过分享时为空 */
+  /** 没入盘时按文件夹、fPKG、ZSTD、exFAT、未标注的顺序取第一种的分享大小，没列过分享时为空 */
   share_size?: number | null;
   pan_paths?: string[];
   pan_folders?: PanFolder[];

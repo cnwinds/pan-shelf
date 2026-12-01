@@ -28,7 +28,7 @@ export const DEFAULTS = {
     quota_check_every: 5,         // 每转存 N 条重新查一次配额
     max_per_run: 0,               // 0 = 不限
     follow_crawl: true,           // 采集进行中时，转存任务等待新链接而不是直接结束
-    pick_one: true,               // 一个帖子多条链接时每种格式（exFAT / 文件夹 / 未标注）只收录版本最高的一个，其余自动跳过
+    pick_one: true,               // 一个帖子多条链接时每种格式（文件夹 / fPKG / ZSTD / exFAT / 未标注）只收录版本最高的一个，其余自动跳过
   },
   normalize: {
     serial_prefixes: legacy.serial_prefixes ?? 'PPSA|CUSA|CUAS|PUSA|PCAS|PRLA|PLAS|PASA|PEGA|ACBA|BLAS|HLPS',
