@@ -214,6 +214,39 @@ export interface PanFolder {
   format?: GameFormat | null;
 }
 
+/** 自制程序（盘游 docs/adr/0016）：网盘里的文件夹程序，没有分享链接 */
+export interface Homebrew {
+  serial: string;
+  name: string;
+  version: string;
+  description: string;
+  size: number;
+  /** <转存目录>/<编号>/@folder */
+  pan_dir: string;
+  added_at: string;
+  updated_at: string;
+  /** 图标是否已传到网盘 /盘游/封面，没传上时发布资源库会补传 */
+  cover_uploaded: boolean;
+  icon_url: string;
+}
+
+/** 读网盘目录里的 param.json、icon0.png 的结果。found 为 false 时要用户把文件拖进来 */
+export interface HomebrewInspect {
+  path: string;
+  found: boolean;
+  serial: string;
+  name: string;
+  version: string;
+  size: number;
+  icon_b64: string | null;
+  archives: string[];
+  warnings: string[];
+  /** 编号不合格、或和已有的重复时的说明 */
+  serial_error: string | null;
+}
+
+export interface StorageEntry { name: string; isdir: boolean; size: number; path: string }
+
 export interface Settings {
   crawl: { detail_interval_sec: number; jitter_sec: number; list_pages_default: number; list_pages_max: number; stop_after_empty_pages: number; timeout_sec: number; retries: number; backlog_per_run: number; max_detail_failures: number; block_threshold: number };
   transfer: { auto: boolean; interval_ms: number; timeout_sec: number; reserve_gb: number; quota_check_every: number; max_per_run: number; follow_crawl: boolean; pick_one: boolean };

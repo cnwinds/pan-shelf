@@ -5,6 +5,8 @@ import { all, one, exec } from './db.mjs';
 import * as bd from './baidu.mjs';
 import { bus } from './bus.mjs';
 import fs from 'node:fs';
+import path from 'node:path';
+import { HOMEBREW_DIR } from './paths.mjs';
 import { listSources } from './sources.mjs';
 import { enrichGameRow, parseSiteMeta, postCoverFile } from './catalog.mjs';
 import { classify, cmpVer, FORMAT_DIR } from './linkpick.mjs';
@@ -92,7 +94,35 @@ function storeFields(sm, site) {
   return out;
 }
 
-export function buildLibrary() {
+// 自制程序的图标按内容指纹命名，换了图标文件名就变，盘游不会读到旧缓存
+export const homebrewCoverFile = (h) => `${COVER_DIR}/${h.serial}-${h.icon_hash}.img`;
+
+// homebrew：网盘里还在的自制程序编号（presentHomebrew 的结果），不给就是记录里的全部
+function homebrewEntries(games, homebrew) {
+  const out = [];
+  for (const h of all('SELECT * FROM homebrew')) {
+    if (homebrew && !homebrew.has(h.serial)) continue;
+    if (games.has(h.serial)) {
+      console.warn(`自制程序 ${h.serial}「${h.name}」的编号和游戏重复，不发布`);
+      continue;
+    }
+    const info = {};
+    if (h.cover_uploaded && h.icon_hash) info.cover_file = homebrewCoverFile(h);
+    if (h.description) info.description = h.description.slice(0, 1500);
+    if (h.version) info.version = h.version;
+    out.push({
+      title_id: h.serial,
+      kind: 'homebrew',
+      name: h.name,
+      added_at: unix(h.added_at),
+      ...(Object.keys(info).length ? { info } : {}),
+      variants: [{ format: 'folder', size: Number(h.size) || 0 }],
+    });
+  }
+  return out;
+}
+
+export function buildLibrary({ homebrew = null } = {}) {
   const { games, enriched } = chooseLinks();
   const chosen = [...games.values()].flatMap(g => [...g.byFormat.values()]);
   const matches = shareMatches(chosen.map(l => l.surl));
@@ -127,7 +157,9 @@ export function buildLibrary() {
       }
       return v;
     }),
-  })).sort((a, b) => b.added_at - a.added_at || a.title_id.localeCompare(b.title_id));
+  }));
+  out.push(...homebrewEntries(games, homebrew));
+  out.sort((a, b) => b.added_at - a.added_at || a.title_id.localeCompare(b.title_id));
 
   const src = listSources().find(s => s.enabled) || listSources()[0];
   return { version: 2, generated_at: Math.floor(Date.now() / 1000), library_dir: src?.dest_dir || '', games: out };
@@ -186,6 +218,30 @@ async function uploadSiteCovers(games) {
   }
 }
 
+// 把自制程序的图标传到网盘，成功返回 true。失败不抛，发布资源库时会再补传
+export async function uploadHomebrewCover(h) {
+  if (!h.icon_file || !h.icon_hash) return false;
+  try {
+    await bd.writeSmallFile(homebrewCoverFile(h), fs.readFileSync(path.join(HOMEBREW_DIR, h.icon_file)));
+    exec('UPDATE homebrew SET cover_uploaded = 1 WHERE serial = ? AND icon_hash = ?', h.serial, h.icon_hash);
+    return true;
+  } catch (e) {
+    console.warn(`上传自制程序图标 ${h.serial} 失败：${e.message}`);
+    return false;
+  }
+}
+
+// 网盘里还在的自制程序（目录列得出来、不是空的）。列目录出错就让这次发布失败：
+// 不能因为一次网络错误，把它们从盘游正在用的资源库里去掉
+async function presentHomebrew() {
+  const present = new Set();
+  for (const h of all('SELECT * FROM homebrew')) {
+    if ((await bd.listDir(h.pan_dir))?.length) present.add(h.serial);
+    else console.warn(`自制程序 ${h.serial}「${h.name}」在网盘里已经没有了（${h.pan_dir}），不发布`);
+  }
+  return present;
+}
+
 const loadState = () => JSON.parse(one('SELECT value FROM settings WHERE key = ?', KEY)?.value || '{}');
 const saveState = (s) => exec('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', KEY, JSON.stringify(s));
 
@@ -197,9 +253,11 @@ export function publishLibrary({ force = false } = {}) {
   if (running) return running;
   running = (async () => {
     await uploadPlans();
-    const doc = buildLibrary();
-    // 一个游戏都没有多半是数据出了问题，不拿空文件覆盖盘游正在用的那份
-    if (!doc.games.length) throw new Error('没有可发布的游戏（需要有游戏编号、并且有 exFAT / 文件夹 / 未标注格式的链接）');
+    const homebrew = await presentHomebrew();
+    for (const h of all('SELECT * FROM homebrew WHERE cover_uploaded = 0')) if (homebrew.has(h.serial)) await uploadHomebrewCover(h);
+    const doc = buildLibrary({ homebrew });
+    // 一个游戏都没有多半是数据出了问题，不拿空文件覆盖盘游正在用的那份。只数游戏，自制程序是用户自己加的，不能撑场面
+    if (!doc.games.some(g => g.kind !== 'homebrew')) throw new Error('没有可发布的游戏（需要有游戏编号、并且有 exFAT / 文件夹 / 未标注格式的链接）');
     await uploadSiteCovers(doc.games);
     const hash = crypto.createHash('sha1').update(JSON.stringify([doc.library_dir, doc.games])).digest('hex');
     const st = loadState();
@@ -236,6 +294,6 @@ export function startLibraryPublish() {
   setTimeout(() => bd.tidyLegacyDirs().catch(e => console.warn(`整理网盘根目录的旧工作目录失败：${e.message}`)), 40_000);
   setTimeout(publishLibrary, 45_000);
   setInterval(publishLibrary, INTERVAL_MS);
-  for (const ev of ['links_checked', 'reviews', 'plans']) bus.on(ev, publishSoon);
+  for (const ev of ['links_checked', 'reviews', 'plans', 'homebrew']) bus.on(ev, publishSoon);
   bus.on('job', (job) => { if (job?.status === 'done' && job.type === 'crawl') publishSoon(); });
 }

@@ -197,6 +197,23 @@ CREATE TABLE IF NOT EXISTS store_meta (
   description  TEXT,
   fetched_at   INTEGER NOT NULL DEFAULT 0
 );
+
+-- 自制程序（盘游 docs/adr/0016）：用户自己传到网盘、在盘架里添加的文件夹程序，不进 posts / links。
+-- serial 是 param.json 的 titleId（大写）；icon_file 是 state/homebrew/ 下的文件名，icon_hash 是图标内容 sha1 的前 16 位；
+-- pan_dir 是 <转存目录>/<编号>/@folder；cover_uploaded 是图标已传到网盘 /盘游/封面 的标记，换图标时清零
+CREATE TABLE IF NOT EXISTS homebrew (
+  serial         TEXT PRIMARY KEY,
+  name           TEXT NOT NULL,
+  version        TEXT,
+  description    TEXT,
+  icon_file      TEXT,
+  icon_hash      TEXT,
+  pan_dir        TEXT NOT NULL,
+  size           INTEGER NOT NULL DEFAULT 0,
+  added_at       TEXT NOT NULL,
+  updated_at     TEXT NOT NULL,
+  cover_uploaded INTEGER NOT NULL DEFAULT 0
+);
 `);
 
 export const one = (sql, ...args) => db.prepare(sql).get(...args);

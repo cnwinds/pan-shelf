@@ -29,7 +29,8 @@ import { api, type BlockedAdd, type FormatState, type Game, type GameFormat, typ
 import { useAccount, useSetup, useSources } from '../lib/hooks';
 import { Dropdown } from '../components/Dropdown';
 import { Chip, Empty, ErrorNote, Modal, cx, linkStatus } from '../components/ui';
-import { bytes, dateTime, storageDirPath } from '../lib/format';
+import { HOMEBREW_SOURCE, HomebrewLibrary, SourcePicker } from './Homebrew';
+import { bytes, dateTime, hueFrom, storageDirPath } from '../lib/format';
 
 const PRIMARY_FILTERS: { id: string; label: string }[] = [
   { id: 'all', label: '全部' },
@@ -122,15 +123,6 @@ function langLabels(codes: string[]): string {
 const CLASS_NAMES: Record<string, string> = { GAME_BUNDLE: '捆绑包', PREMIUM_EDITION: '高级版', ADD_ON_PACK: '附加内容', DEMO: '试玩版' };
 const classLabel = (c: string) => CLASS_NAMES[c] || c;
 
-function hueFrom(str: string): number {
-  let h = 2166136261 >>> 0;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619) >>> 0;
-  }
-  return h % 360;
-}
-
 function splitSerial(serial: string | null | undefined, postId: string): [string, string] {
   const s = (serial || '').trim().toUpperCase();
   const m = s.match(/^([A-Z]{4})(\d{5})$/);
@@ -170,7 +162,21 @@ function TileReview({ r }: { r: ReviewBrief }) {
   return <span className={cx('tile-review', !r.exact && 'loose')} aria-hidden="true" />;
 }
 
+// 来源下拉里选「自制程序」时列自制程序，不是游戏
 export function Games() {
+  const [sp, setSp] = useSearchParams();
+  const { data: sources } = useSources();
+  if (sp.get('source') !== HOMEBREW_SOURCE) return <GameLibrary />;
+  const pick = (id: string) => {
+    const next = new URLSearchParams(sp);
+    next.set('source', id);
+    next.delete('page');
+    setSp(next, { replace: true });
+  };
+  return <HomebrewLibrary sourcePicker={sources && <SourcePicker sources={sources} value={HOMEBREW_SOURCE} onChange={pick} />} />;
+}
+
+function GameLibrary() {
   const [sp, setSp] = useSearchParams();
   const { data: sources } = useSources();
   const { data: acc } = useAccount();
@@ -335,15 +341,7 @@ export function Games() {
           <h1 className="library-title">
             游戏库 {games.data && <span className="count">{total}</span>}
           </h1>
-          {sources && sources.length > 1 && (
-            <Dropdown
-              className="dropdown-field"
-              value={sourceId}
-              onChange={v => updateParams({ source: v })}
-              options={sources.map(s => ({ value: s.id, label: s.name }))}
-              ariaLabel="选择来源"
-            />
-          )}
+          {sources && <SourcePicker sources={sources} value={sourceId} onChange={v => updateParams({ source: v })} />}
 
           <div className="filters" role="tablist" aria-label="网盘状态筛选">
             {PRIMARY_FILTERS.map(f => {

@@ -6,6 +6,16 @@ export function bytes(n?: number | null) {
   return Math.max(0, Math.round(n / 1024)) + ' KB';
 }
 
+/** 没有封面时，按字符串算封面底色的色相 */
+export function hueFrom(str: string): number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h % 360;
+}
+
 /** 盘架「网盘」页打开某个目录的地址 */
 export function storageDirPath(path: string) {
   const p = path.startsWith('/') ? path : `/${path}`;

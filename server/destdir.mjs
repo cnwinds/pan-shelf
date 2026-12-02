@@ -23,6 +23,9 @@ function retarget(from, to) {
     exec('DELETE FROM du_results WHERE path = ?', path);
     exec('UPDATE du_results SET path = ?, parent = ?, name = ? WHERE path = ?', path, parent, path.slice(path.lastIndexOf('/') + 1), r.path);
   }
+  for (const r of all('SELECT serial, pan_dir FROM homebrew WHERE pan_dir = ? OR pan_dir LIKE ?', from, from + '/%')) {
+    exec('UPDATE homebrew SET pan_dir = ? WHERE serial = ?', to + r.pan_dir.slice(from.length), r.serial);
+  }
 }
 
 export async function changeDestDir(sourceId, input, { move = true } = {}) {

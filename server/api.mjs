@@ -26,6 +26,7 @@ import { libraryPublishStatus, publishLibrary } from './library-publish.mjs';
 import { linkCheckStatus, checkLinks } from './link-check.mjs';
 import { analyzeStatus, retryFailed, testLlm, plansOfLinks, recentPlans, queueReanalysis } from './analyze.mjs';
 import { feedbackState, syncFeedback } from './feedback.mjs';
+import { listHomebrew, inspect as inspectHomebrew, checkSerial, addHomebrew, editHomebrew, updateHomebrew, removeHomebrew, homebrewIcon } from './homebrew.mjs';
 
 const bad = (code, msg) => Object.assign(new Error(msg), { statusCode: code });
 
@@ -458,7 +459,7 @@ export default async function routes(app) {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
     res.write('retry: 3000\n\n');
     const send = (type) => (data) => res.write(`event: ${type}\ndata: ${JSON.stringify(data ?? {})}\n\n`);
-    const types = ['job', 'progress', 'log', 'event', 'site', 'login', 'settings', 'account-changed', 'schedule', 'meta', 'pan_inventory', 'reviews'];
+    const types = ['job', 'progress', 'log', 'event', 'site', 'login', 'settings', 'account-changed', 'schedule', 'meta', 'pan_inventory', 'reviews', 'homebrew'];
     const handlers = types.map(t => [t, send(t)]);
     handlers.forEach(([t, h]) => bus.on(t, h));
     const ping = setInterval(() => res.write(': ping\n\n'), 20000);
@@ -671,6 +672,34 @@ export default async function routes(app) {
       return { ok: true, reset: post_ids.length };
     }
     return { job: jobs.enqueue('remove', { source_id, params: { post_ids: post_ids.map(String), ...(only ? { formats: only } : {}) }, dedupe: false }) };
+  });
+
+  // ---------- 自制程序（盘游 docs/adr/0016） ----------
+  // 图标以 base64 放在 JSON 里，默认的 1 MB 请求体上限不够
+  const iconBody = { bodyLimit: 8 * 1024 ** 2 };
+  app.get('/api/homebrew', async () => ({ rows: listHomebrew() }));
+  // except：更新时这个程序自己的编号
+  app.post('/api/homebrew/inspect', async (req) => {
+    const { icon, ...info } = await inspectHomebrew(req.body?.path);
+    let serial_error = null;
+    try { if (info.found) checkSerial(info.serial, { except: req.body?.except || null, src: info.path }); } catch (e) { serial_error = e.message; }
+    return { ...info, serial_error, icon_b64: icon ? icon.toString('base64') : null };
+  });
+  // 页面里用户拖进来 param.json 时，在这里校验读出的编号；path 是要添加的目录
+  app.get('/api/homebrew/check-serial', async (req) => {
+    try {
+      return { serial: checkSerial(req.query.serial, { except: req.query.except ? String(req.query.except).toUpperCase() : null, src: req.query.path || null }), error: null };
+    } catch (e) {
+      return { serial: null, error: e.message };
+    }
+  });
+  app.post('/api/homebrew', iconBody, async (req) => ({ homebrew: await addHomebrew(req.body || {}) }));
+  app.put('/api/homebrew/:serial', iconBody, async (req) => ({ homebrew: await editHomebrew(req.params.serial, req.body || {}) }));
+  app.post('/api/homebrew/:serial/update', iconBody, async (req) => ({ homebrew: await updateHomebrew(req.params.serial, req.body || {}) }));
+  app.delete('/api/homebrew/:serial', async (req) => removeHomebrew(req.params.serial));
+  app.get('/api/homebrew/:serial/icon', async (req, reply) => {
+    const buf = homebrewIcon(req.params.serial);
+    reply.header('Content-Type', detectImageMime(buf)).header('Cache-Control', 'public, max-age=604800').send(buf);
   });
 
   // ---------- 任务 ----------

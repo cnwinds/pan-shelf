@@ -10,5 +10,6 @@ export const BDUSS_FILE = process.env.PS5WATCH_BDUSS_FILE ? path.resolve(process
 export const LEGACY_CONFIG = path.join(ROOT, 'config.json');
 export const WEB_DIST = path.join(ROOT, 'web', 'dist');
 export const SERVER_INFO = path.join(STATE_DIR, 'server.json');
+export const HOMEBREW_DIR = path.join(STATE_DIR, 'homebrew');
 
 fs.mkdirSync(STATE_DIR, { recursive: true });
